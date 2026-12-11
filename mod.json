@@ -1,0 +1,11 @@
+{
+	"geode": "6.1.0",
+	"gd": {
+		"win": "2.2091"
+	},
+	"id": "freecollab.live-collab",
+	"name": "Live Collab",
+	"version": "v1.0.0",
+	"developer": "FreeCollab",
+	"description": "Build in the same level with a friend, live. Free, no server needed."
+}
