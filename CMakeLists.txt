@@ -20,4 +20,8 @@ endif()
 
 add_subdirectory($ENV{GEODE_SDK} ${CMAKE_CURRENT_BINARY_DIR}/geode)
 
+# Net.cpp uses winsock2.h, which clashes with the windows.h that Geode's
+# precompiled header pulls in, so it is built without the precompiled header.
+set_source_files_properties(src/Net.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+
 setup_geode_mod(${PROJECT_NAME})
