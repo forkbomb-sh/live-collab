@@ -3,3 +3,5 @@ build-*/
 .vs/
 .vscode/
 out/
+node_modules/
+.wrangler/

@@ -3,22 +3,15 @@
 // from the game's main thread, so there are no threads and no locks.
 // Kept free of Geode includes on purpose (winsock2.h must not clash with windows.h).
 
+#include "Transport.hpp"
+
 #include <cstdint>
 #include <string>
 #include <vector>
 
 namespace collab {
 
-using PeerId = int;
-
-struct NetEvent {
-    enum class Kind { Connected, Message, Disconnected };
-    Kind kind;
-    PeerId peer;
-    std::string data; // message payload, or error text for Disconnected
-};
-
-class Net {
+class Net : public Transport {
 public:
     static Net& get();
 
@@ -26,19 +19,19 @@ public:
     bool host(uint16_t port, std::string& err);
     // Start connecting to a host. Completion arrives as a Connected/Disconnected event.
     bool connect(std::string const& ip, uint16_t port, std::string& err);
-    void close();
+    void close() override;
 
-    void send(PeerId peer, std::string const& msg);
-    void broadcast(std::string const& msg, PeerId except = -1);
-    void kick(PeerId peer);
-    bool hasPeer(PeerId peer) const;
+    void send(PeerId peer, std::string const& msg) override;
+    void broadcast(std::string const& msg, PeerId except = -1) override;
+    void kick(PeerId peer) override;
+    bool hasPeer(PeerId peer) const override;
 
     // Call every frame. Returns everything that happened since the last call.
-    std::vector<NetEvent> poll();
+    std::vector<NetEvent> poll() override;
 
-    bool active() const;
+    bool active() const override;
     bool isHost() const { return m_isHost; }
-    bool connecting() const { return m_connecting; }
+    bool connecting() const override { return m_connecting; }
 
     // IPv4 addresses of this PC (Radmin VPN ones start with 26.)
     static std::vector<std::string> localIPv4s();

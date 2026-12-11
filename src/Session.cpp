@@ -1,5 +1,6 @@
 #include "Session.hpp"
 #include "Net.hpp"
+#include "Relay.hpp"
 
 #include <Geode/binding/CCBlockLayer.hpp>
 #include <Geode/binding/EditorUI.hpp>
@@ -14,6 +15,8 @@
 
 #include <Geode/cocos/support/zip_support/ZipUtils.h>
 
+#include <chrono>
+#include <algorithm>
 #include <ctime>
 #include <random>
 #include <unordered_set>
@@ -207,15 +210,7 @@ std::string Session::newId() {
     return m_idPrefix + "-" + std::to_string(++m_idCounter);
 }
 
-bool Session::startHost(uint16_t port, std::string& err) {
-    auto ed = findEditor();
-    if (!ed) {
-        err = "Open a level in the editor first.";
-        return false;
-    }
-    stop();
-    if (!Net::get().host(port, err)) return false;
-
+void Session::initHostState(LevelEditorLayer* ed) {
     m_role = Role::Host;
     m_myName = detectName();
     m_idPrefix = randomPrefix();
@@ -225,7 +220,32 @@ bool Session::startHost(uint16_t port, std::string& err) {
     indexSilently();
     m_lastHeader = currentKey();
     m_pendingHeader.clear();
+    m_syncTimer = 0;
     m_users = { m_myName };
+}
+
+static bool validRelayName(std::string const& n) {
+    if (n.empty() || n.size() > 63) return false;
+    for (char c : n) {
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-')) return false;
+    }
+    return true;
+}
+
+static std::string relayUrl(std::string const& name) {
+    return "https://gd-collab-relay." + name + ".workers.dev";
+}
+
+bool Session::startHost(uint16_t port, std::string& err) {
+    auto ed = findEditor();
+    if (!ed) {
+        err = "Open a level in the editor first.";
+        return false;
+    }
+    stop();
+    if (!Net::get().host(port, err)) return false;
+    m_net = &Net::get();
+    initHostState(ed);
 
     m_hostAddress.clear();
     auto ips = Net::localIPv4s();
@@ -241,9 +261,57 @@ bool Session::startHost(uint16_t port, std::string& err) {
     return true;
 }
 
+bool Session::startHostOnline(std::string const& relayName, std::string& err) {
+    auto ed = findEditor();
+    if (!ed) {
+        err = "Open a level in the editor first.";
+        return false;
+    }
+    std::string name = relayName;
+    for (auto& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (!validRelayName(name)) {
+        err = "Type your Cloudflare name (letters, numbers and - only).";
+        return false;
+    }
+    stop();
+    m_net = &RelayTransport::get();
+    m_relayName = name;
+    initHostState(ed);
+    m_hostAddress.clear();
+    RelayTransport::get().startHost(relayUrl(name), m_myName);
+    setStatus(Status::Connecting, "Creating room...");
+    return true;
+}
+
+bool Session::startJoinOnline(std::string const& invite, std::string& err) {
+    auto slash = invite.find('/');
+    if (slash == std::string::npos || slash == 0 || slash + 1 >= invite.size()) {
+        err = "Invites look like  name/ABC123  (or use your friend's Radmin IP).";
+        return false;
+    }
+    std::string name = invite.substr(0, slash);
+    std::string code = invite.substr(slash + 1);
+    for (auto& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (!validRelayName(name) || code.size() < 4 || code.size() > 12) {
+        err = "That invite doesn't look right. It should look like  name/ABC123";
+        return false;
+    }
+    stop();
+    m_net = &RelayTransport::get();
+    m_role = Role::Client;
+    m_myName = detectName();
+    m_idPrefix = randomPrefix();
+    m_idCounter = 0;
+    m_hostAddress = invite;
+    RelayTransport::get().startJoin(relayUrl(name), code, m_myName);
+    setStatus(Status::Connecting, "Joining room...");
+    return true;
+}
+
 bool Session::startJoin(std::string const& ip, uint16_t port, std::string& err) {
     stop();
     if (!Net::get().connect(ip, port, err)) return false;
+    m_net = &Net::get();
     m_role = Role::Client;
     m_myName = detectName();
     m_idPrefix = randomPrefix();
@@ -256,6 +324,8 @@ bool Session::startJoin(std::string const& ip, uint16_t port, std::string& err) 
 void Session::stop(std::string const& reason) {
     bool wasActive = m_role != Role::None;
     Net::get().close();
+    RelayTransport::get().close();
+    m_net = nullptr;
     m_role = Role::None;
     m_users.clear();
     m_peerNames.clear();
@@ -270,7 +340,7 @@ void Session::stop(std::string const& reason) {
 
 void Session::requestResync() {
     if (m_role != Role::Client || m_status != Status::Live) return;
-    Net::get().broadcast("resync");
+    if (m_net) m_net->broadcast("resync");
     addLog("", "Asked the host for a fresh copy of the level...", LogKind::Info);
 }
 
@@ -677,7 +747,7 @@ void Session::broadcastUsers() {
     for (auto& [peer, name] : m_peerNames) m_users.push_back(name);
     std::string msg = "users";
     for (auto& u : m_users) msg += "\n" + u;
-    Net::get().broadcast(msg);
+    if (m_net) m_net->broadcast(msg);
     if (onStateChanged) onStateChanged();
 }
 
@@ -686,11 +756,11 @@ void Session::sendOps(Ops const& ops) {
     for (auto& [id, s] : ops.add) msg += "\nA " + id + " " + s;
     for (auto& [id, s] : ops.edit) msg += "\nE " + id + " " + s;
     for (auto& id : ops.rem) msg += "\nR " + id;
-    Net::get().broadcast(msg);
+    if (m_net) m_net->broadcast(msg);
 }
 
 void Session::handleHello(int peer, std::vector<std::string> const& lines) {
-    auto& net = Net::get();
+    auto& net = *m_net;
     std::string ver = lines.size() > 1 ? lines[1] : "";
     std::string name = lines.size() > 2 ? clean(lines[2]) : "Player";
     if (ver != PROTOCOL_VERSION) {
@@ -744,18 +814,28 @@ void Session::handleEvent(int peer, std::string const& msg) {
 }
 
 void Session::update(float dt) {
-    auto& net = Net::get();
-
     // 1. network
-    if (net.active() || net.connecting()) {
+    if (m_net) { // keep polling even after a close, so the "why" reaches the screen
+        auto& net = *m_net;
         for (auto& ev : net.poll()) {
+            if (!m_net) break; // session ended while handling an earlier event
             if (ev.kind == NetEvent::Kind::Connected) {
                 if (m_role == Role::Client) {
                     net.broadcast(std::string("hello\n") + PROTOCOL_VERSION + "\n" + m_myName);
                     setStatus(Status::WaitingForLevel, "Downloading the level...");
                 }
+                else if (m_role == Role::Host && ev.peer == 0 && m_status == Status::Connecting) {
+                    // online room is ready
+                    m_hostAddress = m_relayName + "/" + RelayTransport::get().code();
+                    addLog("", "Room ready. Invite: " + m_hostAddress, LogKind::Info);
+                    setStatus(Status::Live, "Room code: " + RelayTransport::get().code());
+                }
             }
             else if (ev.kind == NetEvent::Kind::Disconnected) {
+                if (m_role == Role::Host && ev.peer == 0) {
+                    stop("Online room closed: " + ev.data);
+                    return;
+                }
                 if (m_role == Role::Host) {
                     auto it = m_peerNames.find(ev.peer);
                     if (it != m_peerNames.end()) {
@@ -805,7 +885,8 @@ void Session::update(float dt) {
         }
     }
 
-    if (m_role == Role::None || m_status != Status::Live) return;
+    if (m_role == Role::None || m_status != Status::Live || !m_net) return;
+    auto& net = *m_net;
 
     // 4. apply friends' changes when it's safe (not playtesting, no popup open)
     bool purged = false;
@@ -855,32 +936,45 @@ void Session::update(float dt) {
         processDeferred();
     }
 
-    // 5. look for your own changes and send them
+    // 5. look for your own changes and send them.
+    // The check costs time on big levels, so it measures itself and slows down
+    // if needed (small levels: every few frames; big ones: up to twice a second).
     m_syncTimer += dt;
-    if (m_syncTimer < SYNC_INTERVAL) return;
-    m_syncTimer = 0;
-    if (!m_editor || m_reloading || m_editor->m_playbackMode != PlaybackMode::Not) return;
+    m_headerTimer += dt;
+    if (!m_editor || m_reloading || m_editor->m_playbackMode != PlaybackMode::Not) {
+        m_syncTimer = 0;
+        return;
+    }
 
-    auto ops = diff();
-    if (!ops.empty()) {
-        sendOps(ops);
-        logOps("You", ops);
+    if (m_syncTimer >= m_syncInterval) {
+        m_syncTimer = 0;
+        auto t0 = std::chrono::steady_clock::now();
+        auto ops = diff();
+        float cost = std::chrono::duration<float>(std::chrono::steady_clock::now() - t0).count();
+        m_syncInterval = std::clamp(cost * 8.f, 0.03f, 0.5f);
+        if (!ops.empty()) {
+            sendOps(ops);
+            logOps("You", ops);
+        }
     }
 
     // level settings / colours / song: wait until they stop changing for a second
-    auto key = currentKey();
-    if (key != m_lastHeader) {
-        if (key != m_pendingHeader) {
-            m_pendingHeader = key;
-            m_headerStableTime = 0;
-        }
-        else {
-            m_headerStableTime += SYNC_INTERVAL;
-            if (m_headerStableTime >= 1.0f) {
-                m_lastHeader = key;
-                m_pendingHeader.clear();
-                net.broadcast("header\n" + m_myName + "\n" + SongInfo::fromLevel(m_editor->m_level).encode() + "\n" + currentHeader());
-                addLog("You", "changed the level settings / song", LogKind::Edit);
+    if (m_headerTimer >= 0.25f) {
+        m_headerTimer = 0;
+        auto key = currentKey();
+        if (key != m_lastHeader) {
+            if (key != m_pendingHeader) {
+                m_pendingHeader = key;
+                m_headerStableTime = 0;
+            }
+            else {
+                m_headerStableTime += 0.25f;
+                if (m_headerStableTime >= 1.0f) {
+                    m_lastHeader = key;
+                    m_pendingHeader.clear();
+                    net.broadcast("header\n" + m_myName + "\n" + SongInfo::fromLevel(m_editor->m_level).encode() + "\n" + currentHeader());
+                    addLog("You", "changed the level settings / song", LogKind::Edit);
+                }
             }
         }
     }

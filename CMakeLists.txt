@@ -8,6 +8,7 @@ project(LiveCollab VERSION 1.0.0)
 
 add_library(${PROJECT_NAME} SHARED
     src/Net.cpp
+    src/Relay.cpp
     src/Session.cpp
     src/UI.cpp
 )

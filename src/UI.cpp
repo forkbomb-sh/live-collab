@@ -8,6 +8,7 @@
 #include <Geode/modify/EditorUI.hpp>
 #include <Geode/ui/BasedButtonSprite.hpp>
 #include <Geode/ui/NineSlice.hpp>
+#include <Geode/ui/Notification.hpp>
 #include <Geode/ui/Popup.hpp>
 #include <Geode/ui/ScrollLayer.hpp>
 #include <Geode/ui/TextInput.hpp>
@@ -112,17 +113,21 @@ public:
 class CollabPopup : public geode::Popup {
 protected:
     TextInput* m_portInput = nullptr;
+    TextInput* m_nameInput = nullptr;
     CCLabelBMFont* m_statusLabel = nullptr;
     CCLabelBMFont* m_usersLabel = nullptr;
+    CCLabelBMFont* m_inviteLabel = nullptr;
+    bool m_sessionPage = false;
 
-    bool init() {
-        if (!Popup::init(340.f, 230.f)) return false;
+    bool init() override {
+        if (!Popup::init(360.f, 260.f)) return false;
         this->setID("collab-popup"_spr);
         this->setTitle("Live Collab");
 
         auto& s = Session::get();
-        if (s.role() == Session::Role::None) buildHostPage();
-        else buildSessionPage();
+        m_sessionPage = s.role() != Session::Role::None;
+        if (m_sessionPage) buildSessionPage();
+        else buildHostPage();
 
         this->schedule(schedule_selector(CollabPopup::refresh), .25f);
         this->refresh(0.f);
@@ -132,26 +137,37 @@ protected:
     void buildHostPage() {
         auto info = makeText(
             "Build this level together with a friend!\n"
-            "Press Host, then send your friend your\n"
-            "Radmin VPN IP. They join from\n"
-            "Create > Join Friend.",
-            "chatFont.fnt", .8f, 300.f
+            "Online: you get a room code to send.\n"
+            "Radmin: you send your Radmin IP.",
+            "chatFont.fnt", .8f, 320.f
         );
-        m_mainLayer->addChildAtPosition(info, Anchor::Center, { 0.f, 40.f });
+        m_mainLayer->addChildAtPosition(info, Anchor::Center, { 0.f, 62.f });
 
-        auto portLabel = makeText("Port", "goldFont.fnt", .6f, 80.f);
-        m_mainLayer->addChildAtPosition(portLabel, Anchor::Center, { -60.f, -15.f });
+        auto nameLabel = makeText("Cloudflare name", "goldFont.fnt", .5f, 120.f);
+        m_mainLayer->addChildAtPosition(nameLabel, Anchor::Center, { -85.f, 20.f });
+        m_nameInput = TextInput::create(150.f, "your-name");
+        m_nameInput->setFilter("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-");
+        m_nameInput->setMaxCharCount(40);
+        m_nameInput->setString(Mod::get()->getSavedValue<std::string>("relay-name", ""));
+        m_mainLayer->addChildAtPosition(m_nameInput, Anchor::Center, { 60.f, 20.f });
 
-        m_portInput = TextInput::create(90.f, "7777");
+        auto portLabel = makeText("Port (Radmin)", "goldFont.fnt", .5f, 120.f);
+        m_mainLayer->addChildAtPosition(portLabel, Anchor::Center, { -85.f, -10.f });
+        m_portInput = TextInput::create(80.f, "7777");
         m_portInput->setCommonFilter(CommonFilter::Uint);
         m_portInput->setMaxCharCount(5);
         m_portInput->setString(std::to_string(Mod::get()->getSavedValue<int>("port", DEFAULT_PORT)));
-        m_mainLayer->addChildAtPosition(m_portInput, Anchor::Center, { 15.f, -15.f });
+        m_mainLayer->addChildAtPosition(m_portInput, Anchor::Center, { 25.f, -10.f });
 
-        auto hostBtn = makeButton("Host", "GJ_button_01.png", this, menu_selector(CollabPopup::onHost), .9f);
-        m_buttonMenu->addChildAtPosition(hostBtn, Anchor::Bottom, { 0.f, 52.f });
+        auto onlineBtn = makeButton("Host Online", "GJ_button_01.png", this, menu_selector(CollabPopup::onHostOnline), .8f);
+        auto radminBtn = makeButton("Host (Radmin)", "GJ_button_04.png", this, menu_selector(CollabPopup::onHost), .8f);
+        m_buttonMenu->addChildAtPosition(onlineBtn, Anchor::Bottom, { -80.f, 52.f });
+        m_buttonMenu->addChildAtPosition(radminBtn, Anchor::Bottom, { 80.f, 52.f });
 
-        m_statusLabel = makeText(" ", "chatFont.fnt", .65f, 310.f);
+        auto& s = Session::get();
+        bool showErr = s.status() == Session::Status::Idle && !s.statusText().empty();
+        m_statusLabel = makeText(showErr ? s.statusText() : " ", "chatFont.fnt", .65f, 330.f);
+        if (showErr) m_statusLabel->setColor({ 255, 120, 120 });
         m_mainLayer->addChildAtPosition(m_statusLabel, Anchor::Bottom, { 0.f, 18.f });
     }
 
@@ -159,37 +175,53 @@ protected:
         auto& s = Session::get();
         bool host = s.role() == Session::Role::Host;
 
-        m_statusLabel = makeText(" ", "goldFont.fnt", .6f, 300.f);
-        m_mainLayer->addChildAtPosition(m_statusLabel, Anchor::Center, { 0.f, 55.f });
+        m_statusLabel = makeText(" ", "goldFont.fnt", .6f, 320.f);
+        m_mainLayer->addChildAtPosition(m_statusLabel, Anchor::Center, { 0.f, 80.f });
 
         if (host) {
+            m_inviteLabel = makeText(" ", "bigFont.fnt", .6f, 230.f);
+            m_mainLayer->addChildAtPosition(m_inviteLabel, Anchor::Center, { -25.f, 48.f });
+            auto copyBtn = makeButton("Copy", "GJ_button_01.png", this, menu_selector(CollabPopup::onCopy), .6f);
+            m_buttonMenu->addChildAtPosition(copyBtn, Anchor::Center, { 140.f, 48.f });
+
             auto hint = makeText(
-                "Send your friend the IP above.\nIf Windows asks about the firewall, click Allow.",
-                "chatFont.fnt", .7f, 300.f
+                "Send this to your friend. They go to\nCreate > Join Friend and type it in.",
+                "chatFont.fnt", .7f, 320.f
             );
-            m_mainLayer->addChildAtPosition(hint, Anchor::Center, { 0.f, 25.f });
+            m_mainLayer->addChildAtPosition(hint, Anchor::Center, { 0.f, 18.f });
         }
 
-        m_usersLabel = makeText(" ", "chatFont.fnt", .75f, 300.f);
-        m_mainLayer->addChildAtPosition(m_usersLabel, Anchor::Center, { 0.f, -8.f });
+        m_usersLabel = makeText(" ", "chatFont.fnt", .75f, 320.f);
+        m_mainLayer->addChildAtPosition(m_usersLabel, Anchor::Center, { 0.f, host ? -14.f : 20.f });
 
         auto logBtn = makeButton("Activity Log", "GJ_button_01.png", this, menu_selector(CollabPopup::onLog), .7f);
         auto stopBtn = makeButton(host ? "Stop Hosting" : "Leave", "GJ_button_06.png", this, menu_selector(CollabPopup::onStop), .7f);
 
         if (host) {
-            m_buttonMenu->addChildAtPosition(logBtn, Anchor::Bottom, { -70.f, 35.f });
-            m_buttonMenu->addChildAtPosition(stopBtn, Anchor::Bottom, { 75.f, 35.f });
+            m_buttonMenu->addChildAtPosition(logBtn, Anchor::Bottom, { -75.f, 35.f });
+            m_buttonMenu->addChildAtPosition(stopBtn, Anchor::Bottom, { 80.f, 35.f });
         }
         else {
             auto resyncBtn = makeButton("Resync", "GJ_button_02.png", this, menu_selector(CollabPopup::onResync), .7f);
-            m_buttonMenu->addChildAtPosition(logBtn, Anchor::Bottom, { -100.f, 35.f });
-            m_buttonMenu->addChildAtPosition(resyncBtn, Anchor::Bottom, { 10.f, 35.f });
-            m_buttonMenu->addChildAtPosition(stopBtn, Anchor::Bottom, { 100.f, 35.f });
+            m_buttonMenu->addChildAtPosition(logBtn, Anchor::Bottom, { -105.f, 35.f });
+            m_buttonMenu->addChildAtPosition(resyncBtn, Anchor::Bottom, { 5.f, 35.f });
+            m_buttonMenu->addChildAtPosition(stopBtn, Anchor::Bottom, { 105.f, 35.f });
         }
     }
 
     void refresh(float) {
         auto& s = Session::get();
+        if (m_sessionPage && s.role() == Session::Role::None) {
+            this->reopen(); // session ended (error or stopped): go back to the host page
+            return;
+        }
+        if (m_inviteLabel) {
+            m_inviteLabel->setString(s.hostAddress().empty() ? "..." : s.hostAddress().c_str());
+            m_inviteLabel->setScale(.6f);
+            if (m_inviteLabel->getScaledContentSize().width > 230.f) {
+                m_inviteLabel->setScale(.6f * 230.f / m_inviteLabel->getScaledContentSize().width);
+            }
+        }
         if (m_usersLabel) {
             std::string users = "In this level: ";
             auto const& list = s.users();
@@ -237,6 +269,31 @@ protected:
             return;
         }
         this->reopen();
+    }
+
+    void onHostOnline(CCObject*) {
+        std::string name = m_nameInput ? m_nameInput->getString() : "";
+        std::string err;
+        if (!Session::get().startHostOnline(name, err)) {
+            m_statusLabel->setString(err.c_str());
+            m_statusLabel->setColor({ 255, 120, 120 });
+            m_statusLabel->setScale(.65f);
+            if (m_statusLabel->getScaledContentSize().width > 330.f) {
+                m_statusLabel->setScale(.65f * 330.f / m_statusLabel->getScaledContentSize().width);
+            }
+            return;
+        }
+        std::string saved = name;
+        for (auto& c : saved) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        Mod::get()->setSavedValue<std::string>("relay-name", saved);
+        this->reopen();
+    }
+
+    void onCopy(CCObject*) {
+        auto const& addr = Session::get().hostAddress();
+        if (addr.empty()) return;
+        geode::utils::clipboard::write(addr);
+        Notification::create("Copied!", NotificationIcon::Success, .8f)->show();
     }
 
     void onLog(CCObject*) {
@@ -289,14 +346,14 @@ protected:
         this->setTitle("Join Friend");
 
         auto info = makeText(
-            "Type your friend's Radmin VPN IP\n(it starts with 26.)",
+            "Type your friend's invite (like name/ABC123)\nor their Radmin IP (starts with 26.)",
             "chatFont.fnt", .8f, 300.f
         );
         m_mainLayer->addChildAtPosition(info, Anchor::Center, { 0.f, 62.f });
 
-        m_ipInput = TextInput::create(200.f, "26.x.x.x");
-        m_ipInput->setCommonFilter(CommonFilter::UFloat);
-        m_ipInput->setMaxCharCount(15);
+        m_ipInput = TextInput::create(200.f, "name/ABC123");
+        m_ipInput->setFilter("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789./-");
+        m_ipInput->setMaxCharCount(60);
         m_ipInput->setString(Mod::get()->getSavedValue<std::string>("last-ip", ""));
         m_mainLayer->addChildAtPosition(m_ipInput, Anchor::Center, { -35.f, 25.f });
 
@@ -347,6 +404,7 @@ protected:
         if (s.role() == Session::Role::Client && s.status() != Session::Status::Idle) return;
 
         std::string ip = m_ipInput->getString();
+        while (!ip.empty() && ip.back() == ' ') ip.pop_back();
         int port = m_portInput->getString().empty() ? DEFAULT_PORT : std::atoi(m_portInput->getString().c_str());
         if (port <= 0 || port > 65535) port = DEFAULT_PORT;
         if (ip.empty()) {
@@ -356,10 +414,11 @@ protected:
         Mod::get()->setSavedValue<std::string>("last-ip", ip);
         Mod::get()->setSavedValue<int>("port", port);
 
+        // an IP address (only digits and dots) = Radmin, anything else = online invite
+        bool isIp = ip.find_first_not_of("0123456789.") == std::string::npos;
         std::string err;
-        if (!s.startJoin(ip, static_cast<uint16_t>(port), err)) {
-            setStatus(err, { 255, 120, 120 });
-        }
+        bool ok = isIp ? s.startJoin(ip, static_cast<uint16_t>(port), err) : s.startJoinOnline(ip, err);
+        if (!ok) setStatus(err, { 255, 120, 120 });
     }
 
     void onClose(CCObject* sender) override {

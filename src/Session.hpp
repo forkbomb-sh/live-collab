@@ -1,5 +1,6 @@
 #pragma once
 #include <Geode/Geode.hpp>
+#include "Transport.hpp"
 #include <deque>
 #include <functional>
 #include <optional>
@@ -9,7 +10,6 @@ namespace collab {
 
 constexpr const char* PROTOCOL_VERSION = "1";
 constexpr uint16_t DEFAULT_PORT = 7777;
-constexpr float SYNC_INTERVAL = 0.5f; // seconds between change checks
 
 enum class LogKind { Place, Remove, Edit, Info, Error };
 
@@ -44,6 +44,10 @@ public:
     // --- actions from the UI ---
     bool startHost(uint16_t port, std::string& err); // must be called from inside the editor
     bool startJoin(std::string const& ip, uint16_t port, std::string& err);
+    // Online (Cloudflare relay). Needs the Cloudflare name you deployed the relay under.
+    bool startHostOnline(std::string const& relayName, std::string& err);
+    // invite looks like  yourfriendsname/KQ7M2X
+    bool startJoinOnline(std::string const& invite, std::string& err);
     void stop(std::string const& reason = "");
     void requestResync(); // client: re-download the level from the host
 
@@ -119,6 +123,7 @@ private:
     std::string m_statusText;
     std::string m_myName;
     std::string m_hostAddress;
+    std::string m_relayName;
     std::vector<std::string> m_users;
     std::unordered_map<int, std::string> m_peerNames; // host only
     std::deque<LogEntry> m_log;
@@ -132,6 +137,10 @@ private:
     std::string m_idPrefix;
     uint64_t m_idCounter = 0;
     float m_syncTimer = 0;
+    float m_syncInterval = 0.05f; // adapts: bigger levels get checked a little less often
+    float m_headerTimer = 0;
+    Transport* m_net = nullptr;
+    void initHostState(LevelEditorLayer* ed);
 
     std::string m_lastHeader;
     std::string m_pendingHeader;

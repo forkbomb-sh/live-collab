@@ -104,10 +104,49 @@ The green button > **Activity Log** shows the full history.
 
 ---
 
+## Online mode (no VPN, no Radmin)
+
+Instead of Radmin you can use a tiny free relay on Cloudflare. You set it up **once**, and only **you** (the host) need to. Your friend needs nothing except the updated mod.
+
+**1. Make a free Cloudflare account** at dash.cloudflare.com/sign-up (no card needed).
+
+**2. Install Node.js** (a tool Cloudflare's deploy command needs). In PowerShell:
+
+```powershell
+winget install OpenJS.NodeJS.LTS
+```
+
+Close PowerShell and open a new one.
+
+**3. Deploy the relay.** Go to the `relay` folder inside the project and run:
+
+```powershell
+cd $HOME\Downloads\live-collab\live-collab\relay
+npm install
+npx wrangler login
+npx wrangler deploy
+```
+
+- `wrangler login` opens your browser. Click **Allow**.
+- The first time, `deploy` asks you to **pick a workers.dev name**. Pick anything short (like `sveta`). **That is your Cloudflare name. Remember it.** (If you already have one it just uses it.)
+- If it asks anything else, press Enter to accept.
+- At the end it prints a link like `https://gd-collab-relay.sveta.workers.dev`. Open it in your browser. If it says **GD Live Collab relay is running.** you're done.
+
+**4. Update the mod.** Push the new files and download the new build like before (Part 1, steps 5 to 7). **Both of you** need the new `.geode` file.
+
+**5. Use it:**
+
+- **You:** open the level in the editor, press the green button, type your **Cloudflare name** (like `sveta`), and press **Host Online**. You get an invite like `sveta/KQ7M2X`. Press **Copy** and send it to your friend.
+- **Your friend:** Create > **Join Friend**, paste the invite, press **Join**.
+
+(The old **Host (Radmin)** button still works if you ever want it.)
+
+---
+
 ## Good to know
 
 - **Only you (the host) need to keep the editor open.** If you leave the editor (or use Save and Play), the session ends. Your level keeps everything built so far.
-- Your friend's changes appear about **twice a second**.
+- Changes show up about **one ping** after they're made (small levels check every few frames; bigger levels check a bit less often so your game doesn't lag).
 - **Changing colors, the song or level settings** quickly reloads the editor on the other person's side (their undo history resets).
 - If you're both holding the **same object** at once, the last change wins.
 - **Things look different on both screens?** Your friend can press the green button > **Resync** to get a fresh copy from you.
